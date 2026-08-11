@@ -26,6 +26,16 @@ MAX_FILE_SIZE = 6_000_000
 # Same as above, but for a base64-encoded string
 MAX_FILE_SIZE_B64 = 8_000_000
 
+# Hard limit on the size of any single HTTP request body, in bytes.  Bodies larger than this are
+# rejected with a 413 without being read into memory.  This has to be comfortably larger than
+# MAX_FILE_SIZE_B64 because an onion-wrapped upload carries the (base64-encoded, for v3) file
+# inside an encrypted envelope.  Keep nginx's `client_max_body_size` in sync with this value.
+MAX_REQUEST_SIZE = 12_000_000
+
+# How long file bodies may be cached by clients and intermediate caches, in seconds.  File bodies
+# are immutable (the id addresses the content), so this can safely be long.
+FILE_CACHE_SECONDS = 604_800
+
 # File expiry, in a postgresql-compatible duration relative to `now()`.  Be aware if using `days` or
 # larger units that postgresql days and months are variable: a day could be 23-25 hours (if it
 # crosses a DST change), and a month could be 28-31 days ± 1 hour.  If you need a precise interval,
@@ -35,6 +45,11 @@ FILE_EXPIRY = '3 weeks'
 
 # postgresql connect options
 pgsql_connect_opts = {"dbname": "bchatfiles"}
+
+# Maximum number of postgresql connections held by *each* worker process.  The total number of
+# connections the file server can open is this value multiplied by the number of uwsgi worker
+# processes, and has to stay comfortably below postgresql's `max_connections` (100 by default).
+pgsql_pool_max_size = 8
 
 # The default log level
 log_level = logging.INFO

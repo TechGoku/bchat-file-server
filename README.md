@@ -48,27 +48,30 @@ chmod +x packages.sh
    sudo apt install postgresql postgresql-contrib  # Install server and client
    sudo su - postgres  # Change to postgres system user
 
-   createuser www-data
-   createuser ubuntu
+   createuser www-data  # The role the file server runs as
+   createuser ubuntu    # The role you administer the database with
 
-   createdb -O www-data bchatfiles  # Creates an empty database for bchat files, 
-
-
-   psql              #Go into PSQL and Give Superuser to both 'www-data' & 'ubuntu'
-
-   ALTER ROLE "www-data" WITH SUPERUSER;
-   ALTER ROLE "ubuntu" WITH SUPERUSER;
+   createdb -O ubuntu bchatfiles  # Creates an empty database for bchat files
 
    exit  # Exit the postgres shell, return to your user
+
+   # Load the database structure (run this from the bchat-file-server dir, as the owning role):
+   sudo su ubuntu
+   psql -f schema.pgsql bchatfiles
+
+   # Grant the file server exactly the access it needs -- it never issues DDL, so it does not need
+   # to own the tables and it must NOT be a superuser (a postgresql superuser can execute arbitrary
+   # commands on the host via COPY ... TO PROGRAM):
+   psql bchatfiles <<'EOF'
+   GRANT CONNECT ON DATABASE bchatfiles TO "www-data";
+   GRANT USAGE ON SCHEMA public TO "www-data";
+   GRANT SELECT, INSERT, UPDATE, DELETE ON files, release_versions TO "www-data";
+   EOF
 
    # Test that postgresql lets us connect to the database:
    echo "select 'hello'" | psql bchatfiles
 
    # Should should you "ok / ---- / hello"; if it gives an error then something is wrong.
-
-   # Load the database structure (run this from the bchat-file-server dir):
-   sudo su ubuntu  
-   psql -f schema.pgsql bchatfiles
 
    # The 'bchatfiles' database is now ready to go.
    ```
@@ -136,27 +139,29 @@ chmod +x packages.sh
    - For nginx you want this snippet added to your `/etc/nginx/sites-enabled/SITENAME` file
      (SITENAME can be `default` if you will only use the web server for the Bchat file server).:
 
+     A ready-to-use snippet is in [contrib/nginx.conf.example](contrib/nginx.conf.example):
+
      ```nginx
      location / {
-
                 uwsgi_pass unix:///home/ubuntu/file-server/sfs.wsgi;
                 include uwsgi_params;
-                client_max_body_size       10m;
-                client_body_buffer_size    128k;
 
+                # Keep in sync with MAX_REQUEST_SIZE in fileserver/config_base.py
+                client_max_body_size       12m;
+                client_body_buffer_size    1m;
 
-                proxy_connect_timeout      90;
-                proxy_send_timeout         90;
-                proxy_read_timeout         90;
+                # NB: the tuning directives for uwsgi_pass are uwsgi_*, not proxy_* -- proxy_*
+                # applies to proxy_pass only and is silently ignored here, which leaves the
+                # response buffers at their 4k defaults and makes nginx spool every file download
+                # to a temporary file on disk.
+                uwsgi_buffering            off;
+                uwsgi_buffer_size          64k;
+                uwsgi_buffers              16 64k;
+                uwsgi_max_temp_file_size   0;
 
-                proxy_buffer_size          4k;
-                proxy_buffers              4 32k;
-                proxy_busy_buffers_size    64k;
-                proxy_temp_file_write_size 64k;
-
-
-                charset  koi8-r;
-                
+                uwsgi_connect_timeout      10s;
+                uwsgi_send_timeout         60s;
+                uwsgi_read_timeout         60s;
         }
 
      ```

@@ -32,6 +32,14 @@ def error_resp(code):
     return json_resp({"status_code": code}, code)
 
 
+def loggable_id(id):
+    """
+    Sanitizes a client-supplied file id for logging: ids are unvalidated path components, so they
+    can be arbitrarily long and can contain newlines that would otherwise forge log entries.
+    """
+    return str(id)[:64].replace('\n', '').replace('\r', '')
+
+
 def generate_file_id(data):
     """
     Generate a file ID by blake2b hashing the file body, then using a 33-byte digest encoded into 44
@@ -49,8 +57,8 @@ def submit_file(*, body=None, deprecated=False):
         body = request.data
 
     if not 0 < len(body) <= config.MAX_FILE_SIZE:
-        app.logger.warn(
-            "Rejecting upload of size {} ∉ (0, {}]".format(len(body), config.MAX_FILE_SIZE)
+        app.logger.warning(
+            "Rejecting upload of size %d ∉ (0, %d]", len(body), config.MAX_FILE_SIZE
         )
         return error_resp(http.PAYLOAD_TOO_LARGE)
 
@@ -63,13 +71,16 @@ def submit_file(*, body=None, deprecated=False):
                 id = BACKWARDS_COMPAT_MSB << BACKWARDS_COMPAT_RANDOM_BITS | secrets.randbits(
                     BACKWARDS_COMPAT_RANDOM_BITS
                 )
-                if not deprecated:
-                    id = str(id)  # New ids are always strings; legacy requests require an integer
                 try:
                     with db.psql.cursor() as cur:
+                        # `id` is a varchar column, so it always has to be bound as text; the
+                        # response below converts it back to an integer for legacy clients.  This
+                        # relies on the connection being in autocommit mode (see db.py): a
+                        # constraint failure inside a transaction would abort it and every
+                        # subsequent attempt would fail too.
                         cur.execute(
-                            "INSERT INTO files (id, data, expiry) VALUES (%s, %s, NOW() + %s)",
-                            (id, body, config.FILE_EXPIRY),
+                            "INSERT INTO files (id, data, expiry) VALUES (%s, %b, NOW() + %s)",
+                            (str(id), body, config.FILE_EXPIRY),
                         )
                 except psycopg.errors.UniqueViolation:
                     continue
@@ -83,65 +94,81 @@ def submit_file(*, body=None, deprecated=False):
                 return error_resp(http.INSUFFICIENT_STORAGE)
 
         else:
-            with db.psql.transaction(), db.psql.cursor() as cur:
-                id = generate_file_id(body)
-                try:
-                    # Don't pass the data yet because we might be de-duplicating
-                    with db.psql.transaction():
-                        cur.execute(
-                            "INSERT INTO files (id, data, expiry) VALUES (%s, '', NOW() + %s)",
-                            (id, config.FILE_EXPIRY),
-                        )
-                except psycopg.errors.UniqueViolation:
-                    # Found a duplicate id, so de-duplicate by just refreshing the expiry
-                    cur.execute(
-                        "UPDATE files SET uploaded = NOW(), expiry = NOW() + %s WHERE id = %s",
-                        (config.FILE_EXPIRY, id),
-                    )
-                else:
-                    cur.execute("UPDATE files SET data = %s WHERE id = %s", (body, id))
+            id = generate_file_id(body)
+            with db.psql.cursor() as cur:
+                # De-duplication is handled by the conflict clause: an identical body yields an
+                # identical id, and we just refresh its expiry.  Doing this in one statement avoids
+                # writing the row twice (which, under MVCC, means storing the body twice).
+                cur.execute(
+                    """
+                    INSERT INTO files (id, data, expiry) VALUES (%s, %b, NOW() + %s)
+                    ON CONFLICT (id) DO UPDATE SET uploaded = NOW(), expiry = EXCLUDED.expiry
+                    """,
+                    (id, body, config.FILE_EXPIRY),
+                )
 
     except Exception as e:
-        app.logger.error("Failed to insert file: {}".format(e))
+        app.logger.error("Failed to insert file: %s", e)
         return error_resp(http.INTERNAL_SERVER_ERROR)
 
-    response = {"result": id, "status_code": 200} if deprecated else {"id": id}
+    # Legacy clients require an integer id; new ids are always strings.
+    response = {"result": id, "status_code": 200} if deprecated else {"id": str(id)}
     return json_resp(response)
 
 
 @app.post("/files")
 def submit_file_old():
-    input = request.json
-    if input is None or "file" not in input:
-        app.logger.warn("Invalid request: did not find json with a 'file' property")
+    input = request.get_json(silent=True)
+    if not isinstance(input, dict) or not isinstance(input.get("file"), str):
+        app.logger.warning("Invalid request: did not find json with a string 'file' property")
         return error_resp(http.BAD_REQUEST)
 
-    body = input["file"]
-    if not 0 < len(body) <= config.MAX_FILE_SIZE_B64:
-        app.logger.warn(
-            "Rejecting upload of b64-encoded size {} ∉ (0, {}]".format(
-                len(body), config.MAX_FILE_SIZE_B64
-            )
+    b64 = input["file"]
+    if not 0 < len(b64) <= config.MAX_FILE_SIZE_B64:
+        app.logger.warning(
+            "Rejecting upload of b64-encoded size %d ∉ (0, %d]", len(b64), config.MAX_FILE_SIZE_B64
         )
         return error_resp(http.PAYLOAD_TOO_LARGE)
 
-    body = utils.decode_base64(body)
+    try:
+        body = utils.decode_base64(b64)
+    except Exception:
+        app.logger.warning("Invalid request: 'file' property is not valid base64")
+        return error_resp(http.BAD_REQUEST)
 
     return submit_file(body=body, deprecated=True)
 
 
 @app.get("/file/<id>")
 def get_file(id):
+    # File bodies are immutable, so a matching ETag can be answered without touching the database.
+    if request.if_none_match and id in request.if_none_match:
+        return cacheable(flask.Response(status=304), id)
+
     with db.psql.cursor() as cur:
         cur.execute("SELECT data FROM files WHERE id = %s", (id,), binary=True)
         row = cur.fetchone()
-        if row:
-            response = flask.make_response(row[0])
-            response.headers.set("Content-Type", "application/octet-stream")
-            return response
-        else:
-            app.logger.warn("File '{}' does not exist".format(id))
+        if row is None:
+            app.logger.info("File '%s' does not exist", loggable_id(id))
             return error_resp(http.NOT_FOUND)
+
+        # Copy out of the result buffer: with binary=True this can be a memoryview onto memory that
+        # is released when the cursor closes, i.e. before the response body is serialized.
+        data = bytes(row[0])
+
+    response = flask.make_response(data)
+    response.headers.set("Content-Type", "application/octet-stream")
+    response.headers.set("Content-Disposition", "attachment")
+    return cacheable(response, id)
+
+
+def cacheable(response, id):
+    """Adds the immutable-content cache headers used by the file download endpoints."""
+    response.headers.set("ETag", '"{}"'.format(id))
+    response.headers.set(
+        "Cache-Control", "public, max-age={}, immutable".format(config.FILE_CACHE_SECONDS)
+    )
+    return response
 
 
 @app.get("/files/<id>")
@@ -149,11 +176,13 @@ def get_file_old(id):
     with db.psql.cursor() as cur:
         cur.execute("SELECT data FROM files WHERE id = %s", (id,), binary=True)
         row = cur.fetchone()
-        if row:
-            return json_resp({"status_code": 200, "result": utils.encode_base64(row[0])})
-        else:
-            app.logger.warn("File '{}' does not exist".format(id))
+        if row is None:
+            app.logger.info("File '%s' does not exist", loggable_id(id))
             return error_resp(http.NOT_FOUND)
+
+        data = bytes(row[0])
+
+    return json_resp({"status_code": 200, "result": utils.encode_base64(data)})
 
 
 @app.get("/file/<id>/info")
@@ -161,13 +190,13 @@ def get_file_info(id):
     with db.psql.cursor() as cur:
         cur.execute("SELECT length(data), uploaded, expiry FROM files WHERE id = %s", (id,))
         row = cur.fetchone()
-        if row:
-            return json_resp(
-                {"size": row[0], "uploaded": row[1].timestamp(), "expires": row[2].timestamp()}
-            )
-        else:
-            app.logger.warn("File '{}' does not exist".format(id))
+        if row is None:
+            app.logger.info("File '%s' does not exist", loggable_id(id))
             return error_resp(http.NOT_FOUND)
+
+        return json_resp(
+            {"size": row[0], "uploaded": row[1].timestamp(), "expires": row[2].timestamp()}
+        )
 
 
 @app.get("/bchat_version")
@@ -175,7 +204,8 @@ def get_bchat_version():
     platform = request.args.get("platform")
 
     if platform not in ("desktop", "android", "ios"):
-        app.logger.warn("Invalid bchat platform '{}'".format(platform))
+        # NB: 404 rather than 400 because that is what doc/api.yaml documents for this endpoint.
+        app.logger.warning("Invalid bchat platform '%s'", loggable_id(platform))
         return error_resp(http.NOT_FOUND)
     project = "Beldex-Coin/bchat-" + platform
 
@@ -189,6 +219,6 @@ def get_bchat_version():
         )
         row = cur.fetchone()
         if row is None:
-            app.logger.warn("{} version is more than 24 hours stale!".format(project))
+            app.logger.warning("%s version is more than 24 hours stale!", project)
             return error_resp(http.BAD_GATEWAY)
         return json_resp({"status_code": 200, "updated": row[1].timestamp(), "result": row[0]})

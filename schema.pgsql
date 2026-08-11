@@ -1,7 +1,10 @@
 BEGIN;
 
+/* NB: ids are base64url, i.e. plain ASCII with no linguistic meaning, so the "C" collation is used
+ * to get memcmp comparisons in the primary key index instead of locale-aware ones.  Existing
+ * databases are not affected by this; changing it there requires an ALTER TABLE plus a REINDEX. */
 CREATE TABLE files (
-    id VARCHAR(44) PRIMARY KEY CHECK(id ~ '^[a-zA-Z0-9_-]+$'),
+    id VARCHAR(44) COLLATE "C" PRIMARY KEY CHECK(id ~ '^[a-zA-Z0-9_-]+$'),
     data BYTEA NOT NULL,
     uploaded TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
     expiry TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW() + '30 days'

@@ -6,6 +6,23 @@ from io import BytesIO
 import traceback
 from typing import Optional, Union
 
+# WSGI environ keys carried over from the outer request into a subrequest; everything else (in
+# particular the outer request's HTTP_* headers) is dropped.
+INHERITED_ENVIRON = frozenset(
+    (
+        'wsgi.version',
+        'wsgi.url_scheme',
+        'wsgi.errors',
+        'wsgi.multithread',
+        'wsgi.multiprocess',
+        'wsgi.run_once',
+        'SERVER_NAME',
+        'SERVER_PORT',
+        'SERVER_PROTOCOL',
+        'REMOTE_ADDR',
+    )
+)
+
 
 def make_subrequest(
     method: str,
@@ -63,14 +80,18 @@ def make_subrequest(
     else:
         query_string = ''
 
-    # Set up the wsgi environ variables for the subrequest (see PEP 0333)
+    # Set up the wsgi environ variables for the subrequest (see PEP 0333).  Only the server-level
+    # keys are inherited from the outer request: copying it wholesale would carry every HTTP_*
+    # header of the (public) outer request into the subrequest, where it could be mistaken for a
+    # header the onion requestor supplied.
     subreq_env = {
-        **request.environ,
-        "REQUEST_METHOD": method,
+        **{k: v for k, v in request.environ.items() if k in INHERITED_ENVIRON},
+        "REQUEST_METHOD": method.upper(),
         "PATH_INFO": path,
         "QUERY_STRING": query_string,
         "CONTENT_TYPE": content_type,
-        "CONTENT_LENGTH": content_length,
+        # PEP 3333 requires environ values to be native strings.
+        "CONTENT_LENGTH": str(content_length),
         **http_headers,
         'wsgi.input': body_input,
         'flask._preserve_context': False,

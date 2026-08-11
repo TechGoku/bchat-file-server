@@ -1,9 +1,24 @@
 from flask import request, abort
 import json
+import re
 
 from .web import app
 from . import crypto, http, utils
 from .subrequest import make_subrequest
+
+# Endpoints that themselves handle onion requests, and so must not be reachable as the target of
+# one.  Kept in sync with the routes registered at the bottom of this file.
+ONION_ENDPOINT_RE = re.compile(r'^/+(?:beldex|oxen|loki)/v\d+/lsrpc/*$', re.IGNORECASE)
+
+
+def check_subrequest_endpoint(endpoint):
+    """
+    Rejects onion requests that target an onion endpoint.  Nesting them serves no purpose and each
+    level costs the worker another decryption pass and request context, with the depth chosen by
+    the requestor.
+    """
+    if ONION_ENDPOINT_RE.match(endpoint.split('?', 1)[0]):
+        raise RuntimeError("Invalid onion request: {} cannot be nested".format(endpoint))
 
 
 def handle_v3_onionreq_plaintext(body):
@@ -33,6 +48,8 @@ def handle_v3_onionreq_plaintext(body):
 
         if not endpoint.startswith('/'):
             endpoint = '/' + endpoint
+
+        check_subrequest_endpoint(endpoint)
 
         response, _headers = make_subrequest(
             method,
@@ -79,6 +96,8 @@ def handle_v4_onionreq_plaintext(body):
         if not endpoint.startswith('/'):
             raise RuntimeError("Invalid v4 onion request: endpoint must start with /")
 
+        check_subrequest_endpoint(endpoint)
+
         response, headers = make_subrequest(
             method, endpoint, headers=meta.get('headers', {}), body=subreq_body
         )
@@ -109,7 +128,6 @@ def decrypt_onionreq():
     abort(http.BAD_REQUEST)
 
 
-@app.post("/beldex/v3/lsrpc")
 @app.post("/beldex/v3/lsrpc")
 def handle_onion_request():
     """

@@ -1,0 +1,29 @@
+# Example nginx configuration for the Bchat file server.
+#
+# Put this inside the `server { }` block of your site (e.g. /etc/nginx/sites-enabled/SITENAME).
+#
+# NB: with `uwsgi_pass` the tuning directives are `uwsgi_*`.  The `proxy_*` directives only apply to
+# `proxy_pass` and are silently ignored here -- which leaves the response buffers at their 4k
+# defaults, so every multi-megabyte file download gets spooled to a temporary file on disk before it
+# is sent to the client.
+
+location / {
+    uwsgi_pass unix:///run/bchat-fileserver/sfs.sock;
+    include uwsgi_params;
+
+    # Keep in sync with MAX_REQUEST_SIZE in fileserver/config_base.py.
+    client_max_body_size     12m;
+    # Buffer uploads in memory rather than in a temp file.
+    client_body_buffer_size  1m;
+
+    # File bodies are large and go to a single client each, so stream them straight through instead
+    # of buffering them in nginx.
+    uwsgi_buffering          off;
+    uwsgi_buffer_size        64k;
+    uwsgi_buffers            16 64k;
+    uwsgi_max_temp_file_size 0;
+
+    uwsgi_connect_timeout    10s;
+    uwsgi_send_timeout       60s;
+    uwsgi_read_timeout       60s;
+}

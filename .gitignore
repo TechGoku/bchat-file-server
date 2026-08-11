@@ -1,0 +1,17 @@
+# Local configuration (contains database credentials)
+fileserver/config.py
+
+# Server identity key -- must never be committed
+key_x25519
+
+# uwsgi socket / logs
+*.wsgi
+*.sock
+*.log
+
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/

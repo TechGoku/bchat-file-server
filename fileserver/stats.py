@@ -12,9 +12,11 @@ def pretty_bytes(nbytes):
 
 
 def log_stats(cur):
+    # NB: length() on a bytea reads the size out of the TOAST pointer, so this does not have to
+    # fetch the file bodies.
     cur.execute("SELECT COUNT(*), sum(length(data)) FROM files")
     num, size = cur.fetchone()
-    if num == 0 and size is None:
+    if size is None:
         size = 0
 
     app.logger.info("Current stats: {} files stored totalling {}".format(num, pretty_bytes(size)))

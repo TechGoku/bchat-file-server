@@ -20,7 +20,9 @@ File cleanup and bchat version updating will not be enabled!
             pass
 
         def __call__(self, f):
-            pass
+            # Return the function unchanged: the timer won't fire, but the function stays callable
+            # (which matters for testing and for anything that calls it directly).
+            return f
 
 
 else:

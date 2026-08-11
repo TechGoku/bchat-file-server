@@ -24,7 +24,7 @@ def pytest_addoption(parser):
     )
 
 
-@pytest.fixture(scope="bchat")
+@pytest.fixture(scope="session")
 def db_conn(request):
     from fileserver import db as db_
 
@@ -69,3 +69,10 @@ def client():
 
     with web.app.test_client() as client:
         yield client
+
+
+@pytest.fixture
+def app_rules():
+    """The list of URL rules registered on the app, as strings."""
+
+    return [str(rule) for rule in web.app.url_map.iter_rules()]

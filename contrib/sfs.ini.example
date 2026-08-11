@@ -1,0 +1,34 @@
+; Example uwsgi vassal configuration for the Bchat file server.
+;
+; Install as /etc/uwsgi-emperor/vassals/sfs.ini, owned by the user the file server should run as
+; (uwsgi-emperor with `emperor-tyrant = true` drops to the owner of this file).
+
+[uwsgi]
+plugin = python3
+module = fileserver.web:app
+chdir = /opt/bchat-fileserver
+
+; The workload is I/O plus large memory copies, and the GIL is released during libpq and socket
+; I/O, so a couple of threads per process is worthwhile.
+processes = 4
+threads = 2
+enable-threads = true
+thunder-lock = true
+
+; Without harakiri a single stuck request pins a worker forever.
+harakiri = 60
+; File bodies are held in memory while being served, so recycle workers to bound RSS growth.
+max-requests = 5000
+reload-on-rss = 512
+
+; The default 4k buffer is too small for onion request headers.
+buffer-size = 32768
+post-buffering = 65536
+
+socket = /run/bchat-fileserver/sfs.sock
+chmod-socket = 660
+vacuum = true
+die-on-term = true
+
+; NB: leave `lazy-apps` off.  With it off the app is imported once before forking, so every worker
+; shares the same key_x25519 that was loaded at import time.

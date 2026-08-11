@@ -1,0 +1,7 @@
+# Runtime dependencies.  pyonionreq and liboxenmq are not on PyPI; install them from deb.oxen.io
+# (see packages.sh).
+flask>=2.2,<4
+psycopg[binary,pool]~=3.1
+pynacl~=1.5
+requests~=2.31
+coloredlogs~=15.0
