@@ -1,15 +1,22 @@
-; Example uwsgi vassal configuration for the Bchat file server.
+; uwsgi configuration for the Bchat file server, run directly from systemd.
 ;
-; Install as /etc/uwsgi-emperor/vassals/sfs.ini, owned by the user the file server should run as
-; (uwsgi-emperor with `emperor-tyrant = true` drops to the owner of this file).
+; Install as /opt/bchat-fileserver/sfs.ini and start it with contrib/bchat-fileserver.service.
+; This does not need uwsgi-emperor: the run-as user comes from the systemd unit rather than from
+; the ownership of this file (which is what `emperor-tyrant = true` infers it from).
 
 [uwsgi]
 plugin = python3
 module = fileserver.web:app
 chdir = /opt/bchat-fileserver
 
+; The master process supervises the workers.  harakiri, max-requests and graceful reloads all
+; depend on it, so it must be enabled.
+master = true
+; Refuse to start (rather than serving 500s) if the app fails to import.
+need-app = true
+
 ; The workload is I/O plus large memory copies, and the GIL is released during libpq and socket
-; I/O, so a couple of threads per process is worthwhile.
+; I/O, so a couple of threads per process is worthwhile.  Start at ~1 process per core.
 processes = 4
 threads = 2
 enable-threads = true
@@ -17,6 +24,7 @@ thunder-lock = true
 
 ; Without harakiri a single stuck request pins a worker forever.
 harakiri = 60
+harakiri-verbose = true
 ; File bodies are held in memory while being served, so recycle workers to bound RSS growth.
 max-requests = 5000
 reload-on-rss = 512
@@ -25,10 +33,21 @@ reload-on-rss = 512
 buffer-size = 32768
 post-buffering = 65536
 
+; Created by RuntimeDirectory= in the systemd unit, so it does not have to be set up by hand and is
+; cleaned up on stop.  660 plus a shared group is what lets nginx reach it.
 socket = /run/bchat-fileserver/sfs.sock
 chmod-socket = 660
 vacuum = true
+
+; Make SIGTERM mean "shut down" rather than uwsgi's default of "brutally reload", so that
+; `systemctl stop` behaves the way systemd expects.
 die-on-term = true
 
 ; NB: leave `lazy-apps` off.  With it off the app is imported once before forking, so every worker
 ; shares the same key_x25519 that was loaded at import time.
+
+; Logging goes to the journal (systemd captures stdout/stderr); use `journalctl -u
+; bchat-fileserver` instead of tailing a log file.
+log-4xx = true
+log-5xx = true
+disable-logging = true

@@ -1,0 +1,55 @@
+# systemd unit for the Bchat file server, replacing uwsgi-emperor.
+#
+# Install:
+#   sudo cp contrib/bchat-fileserver.service /etc/systemd/system/
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now bchat-fileserver
+#
+# Emperor infers the run-as user from the ownership of the vassal ini file (`emperor-tyrant`), which
+# is why the old setup needed `cap = setgid,setuid` and a chown'd source tree.  Here the user is
+# stated explicitly below and the source tree can stay root-owned and read-only.
+
+[Unit]
+Description=Bchat file server
+Documentation=https://github.com/Beldex-Coin/file-server
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=www-data
+Group=www-data
+WorkingDirectory=/opt/bchat-fileserver
+ExecStart=/usr/bin/uwsgi --ini /opt/bchat-fileserver/sfs.ini
+
+# Creates /run/bchat-fileserver (0750, owned by User:Group) for the uwsgi socket and removes it on
+# stop.  nginx reaches the socket by being in the same group.
+RuntimeDirectory=bchat-fileserver
+RuntimeDirectoryMode=0750
+
+# Creates /var/lib/bchat-fileserver (0700, owned by User:Group) for the server identity key, so it
+# never has to be chmod'ed by hand and never sits in the source tree.
+StateDirectory=bchat-fileserver
+StateDirectoryMode=0700
+Environment=BCHAT_FILESERVER_KEY=/var/lib/bchat-fileserver/key_x25519
+
+# `die-on-term = true` in sfs.ini makes SIGTERM a clean shutdown rather than uwsgi's default of a
+# brutal reload.
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=on-failure
+RestartSec=2
+TimeoutStopSec=30
+
+# The file server needs no privileges beyond reading its code and writing its state directory.
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+LockPersonality=yes
+
+[Install]
+WantedBy=multi-user.target
