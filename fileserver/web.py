@@ -17,18 +17,6 @@ app.config["MAX_CONTENT_LENGTH"] = config.MAX_REQUEST_SIZE
 app.config["DEBUG"] = False
 app.config["PROPAGATE_EXCEPTIONS"] = False
 
-# Monkey-patch app.get/post/etc. for Flask <2 compatibility
-if not hasattr(flask.Flask, 'post'):
-
-    def _add_flask_method(name):
-        def meth(self, rule: str, **options):
-            return self.route(rule, methods=[name.upper()], **options)
-
-        setattr(flask.Flask, name, meth)
-
-    for method in ('get', 'post', 'put', 'delete', 'patch'):
-        _add_flask_method(method)
-
 
 @app.errorhandler(Exception)
 def json_error_handler(e):

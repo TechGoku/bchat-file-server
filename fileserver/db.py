@@ -32,6 +32,8 @@ def pg_connect():
         timeout=10,
         max_idle=300,
         max_lifetime=3600,
+        # The default is changing to False; spelled out so that it can't change under us.
+        open=True,
         kwargs={**opts, "autocommit": True},
         **pool_opts,
     )

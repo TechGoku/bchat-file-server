@@ -2,6 +2,6 @@
 line-length = 100
 skip-string-normalization = true
 skip-magic-trailing-comma = true
-target-version = ['py38']
+target-version = ['py312']
 include = '\.py$'
 extend-exclude = 'libonionrequests'
