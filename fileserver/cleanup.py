@@ -20,11 +20,14 @@ def delete_expired(cur):
     """Deletes expired files in batches; returns the number of rows deleted."""
     deleted = 0
     while True:
+        # `ctid = ANY(ARRAY(...))` is planned as a TID scan.  The equivalent `ctid IN (SELECT ...)`
+        # is planned as a hash join against a sequential scan of the whole files table, i.e. every
+        # batch would read the entire table.
         cur.execute(
             """
-            DELETE FROM files WHERE ctid IN (
+            DELETE FROM files WHERE ctid = ANY(ARRAY(
                 SELECT ctid FROM files WHERE expiry <= NOW() LIMIT %s
-            )
+            ))
             """,
             (EXPIRY_DELETE_BATCH,),
         )

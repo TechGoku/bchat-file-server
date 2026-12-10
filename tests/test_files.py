@@ -130,3 +130,41 @@ def test_onion_endpoints_registered(app_rules):
     # endpoint is invisible from the client's side.
     assert app_rules.count("/beldex/v3/lsrpc") == 1
     assert app_rules.count("/beldex/v4/lsrpc") == 1
+
+
+def test_etag_wildcard_does_not_mask_missing_files(client):
+    # `If-None-Match: *` matches any etag; it must not turn a missing file into a 304.
+    r = client.get("/file/nosuchfile", headers={"If-None-Match": "*"})
+    assert r.status_code == 404
+
+    body = secrets.token_bytes(64)
+    id = upload(client, body)
+    r = client.get("/file/{}".format(id), headers={"If-None-Match": 'W/"{}"'.format(id)})
+    assert r.status_code == 304
+    r = client.get("/file/{}".format(id), headers={"If-None-Match": '"someotherid"'})
+    assert r.status_code == 200 and r.data == body
+
+
+def test_method_not_allowed_is_json(client):
+    r = client.put("/file/abc")
+    assert r.status_code == 405
+    assert json.loads(r.data) == {"status_code": 405}
+
+
+def test_expiry_cleanup_batches(client, db):
+    from fileserver import cleanup
+
+    with db.cursor() as cur:
+        cur.execute(
+            """
+            INSERT INTO files (id, data, expiry)
+            SELECT 'x' || g, '\\x00'::bytea, NOW() - '1 minute'::interval
+            FROM generate_series(1, %s) g
+            """,
+            (cleanup.EXPIRY_DELETE_BATCH * 2 + 5,),
+        )
+        keep = upload(client, b"keep me")
+        assert cleanup.delete_expired(cur) == cleanup.EXPIRY_DELETE_BATCH * 2 + 5
+        cur.execute("SELECT COUNT(*) FROM files")
+        assert cur.fetchone()[0] == 1
+    assert client.get("/file/{}".format(keep)).data == b"keep me"

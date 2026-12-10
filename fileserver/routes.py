@@ -142,7 +142,9 @@ def submit_file_old():
 @app.get("/file/<id>")
 def get_file(id):
     # File bodies are immutable, so a matching ETag can be answered without touching the database.
-    if request.if_none_match and id in request.if_none_match:
+    # (Not for `If-None-Match: *`, which matches any etag and would answer 304 for missing files.)
+    inm = request.if_none_match
+    if inm and not inm.star_tag and inm.contains_weak(id):
         return cacheable(flask.Response(status=304), id)
 
     with db.psql.cursor() as cur:

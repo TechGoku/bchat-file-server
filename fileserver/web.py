@@ -39,6 +39,11 @@ def json_error_handler(e):
     """
     from werkzeug.exceptions import HTTPException
 
+    # Redirects and other non-error HTTPExceptions (e.g. routing's RequestRedirect) carry headers
+    # such as Location that a json body would drop.
+    if isinstance(e, HTTPException) and e.code is not None and e.code < 400:
+        return e
+
     code = e.code if isinstance(e, HTTPException) else http.INTERNAL_SERVER_ERROR
     if code >= 500:
         app.logger.exception("Unhandled error serving %s", flask.request.path)
