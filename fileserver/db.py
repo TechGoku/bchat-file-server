@@ -18,6 +18,12 @@ def pg_connect():
     # Copy rather than mutate: import.py passes this same dict to psycopg.connect() as kwargs.
     opts = dict(config.pgsql_connect_opts)
     conninfo = opts.pop('conninfo', '')
+    pool_opts = {}
+    # Without a check, every pooled connection goes stale after a postgresql restart and each one
+    # burns a request before being discarded.  `check` only exists in psycopg_pool >= 3.2; the
+    # python3-psycopg-pool package in Ubuntu 24.04 is 3.1, where passing it fails at startup.
+    if hasattr(ConnectionPool, 'check_connection'):
+        pool_opts['check'] = ConnectionPool.check_connection
     psql_pool = ConnectionPool(
         conninfo,
         min_size=2,
@@ -26,10 +32,8 @@ def pg_connect():
         timeout=10,
         max_idle=300,
         max_lifetime=3600,
-        # Without this, every pooled connection goes stale after a postgresql restart and each one
-        # burns a request before being discarded.
-        check=ConnectionPool.check_connection,
         kwargs={**opts, "autocommit": True},
+        **pool_opts,
     )
     psql_pool.wait()
 
