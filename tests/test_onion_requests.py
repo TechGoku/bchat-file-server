@@ -8,8 +8,10 @@ from nacl.bindings import (
 from Cryptodome.Cipher import AES
 import nacl.utils
 import nacl.hashlib
+import hmac
 import struct
 import json
+import pytest
 import time
 
 from nacl.public import PrivateKey
@@ -28,8 +30,10 @@ shared_xchacha20_key = nacl.hashlib.blake2b(
     digest_size=32,
 ).digest()
 
-# AES-GCM onion requests were implemented using the somewhat weaker shared key of just aB:
-shared_aes_key = crypto_scalarmult(a.encode(), crypto.privkey.public_key.encode())
+# AES-GCM onion requests use the key HMAC-SHA256("BELDEX", aB):
+shared_aes_key = hmac.digest(
+    b'BELDEX', crypto_scalarmult(a.encode(), crypto.privkey.public_key.encode()), 'sha256'
+)
 
 
 def build_payload(inner_json, inner_body=None, *, v, enc_type, outer_json_extra={}):
@@ -239,3 +243,24 @@ def test_v4_post_body(client):
 
     assert info == {'code': 200, 'headers': {'content-type': 'text/plain; charset=utf-8'}}
     assert body == b'not json (x-omg/all-your-base): ' + content
+
+
+@pytest.mark.parametrize("enc_type", ["aes-gcm", "gcm"])
+def test_v4_post_body_aes_gcm(client, enc_type):
+    # AES-GCM is what the mobile apps use
+    req = {'method': 'POST', 'endpoint': '/test_v4_post_body'}
+    test_json = {"test": ["json", None], "1": 23}
+    content = json.dumps(test_json).encode()
+    req['headers'] = {'content-type': 'application/json'}
+
+    data = build_payload(req, content, v=4, enc_type=enc_type)
+
+    r = client.post("/beldex/v4/lsrpc", data=data)
+
+    assert r.status_code == 200
+
+    info, body = decrypt_reply(r.data, v=4, enc_type=enc_type)
+
+    assert info['code'] == 200
+    assert info['headers']['content-type'] == 'application/json'
+    assert json.loads(body) == {"json": test_json}
