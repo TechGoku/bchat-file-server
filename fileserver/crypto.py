@@ -9,7 +9,8 @@ from .web import app
 # The server's long-term x25519 identity: every onion request to this server is encrypted to it, so
 # it must not be readable by anyone but the file server user, and it must be backed up (losing it
 # changes the server's onion identity).
-KEY_FILE = os.environ.get("BCHAT_FILESERVER_KEY", "key_x25519")
+LEGACY_KEY_FILE = "key_x25519"  # relative to the working directory, where old installs kept it
+KEY_FILE = os.environ.get("BCHAT_FILESERVER_KEY", LEGACY_KEY_FILE)
 
 
 def load_or_create_privkey(path):
@@ -39,6 +40,20 @@ def load_or_create_privkey(path):
                     path,
                 )
             return nacl.public.PrivateKey(key)
+
+        # BChat apps have this server's public key built in, so silently generating a new one when
+        # an install is moved to a new key location (e.g. the systemd unit's StateDirectory) would
+        # break every app.  Refuse when the key would be new but the old default location has one.
+        if os.path.abspath(path) != os.path.abspath(LEGACY_KEY_FILE) and os.path.exists(
+            LEGACY_KEY_FILE
+        ):
+            raise RuntimeError(
+                "{} does not exist, but an existing server key was found at {}.  Generating a new "
+                "key would change the server identity that BChat apps have built in: copy the "
+                "existing key to {} (mode 600) instead.".format(
+                    path, os.path.abspath(LEGACY_KEY_FILE), path
+                )
+            )
 
         privkey = nacl.public.PrivateKey.generate()
         try:
