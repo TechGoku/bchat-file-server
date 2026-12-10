@@ -1,9 +1,10 @@
 from .web import app
-from . import db
+from . import config, db
 from .timer import timer
 from .stats import log_stats
 
 from datetime import datetime
+import time
 import requests
 
 last_stats_printed = None
@@ -14,6 +15,14 @@ EXPIRY_DELETE_BATCH = 1000
 
 # Bounds on the version string we accept from Github; release_versions.version is a varchar(25).
 MAX_VERSION_LENGTH = 25
+
+# After a failed Github lookup, don't retry that project for this long (seconds).  Kept in memory
+# rather than by bumping release_versions.updated, which would make /bchat_version report a stale
+# version as fresh.
+VERSION_RETRY_BACKOFF = 1800
+
+# project => unix time before which we don't retry a failed lookup
+version_retry_after = {}
 
 
 def delete_expired(cur):
@@ -42,25 +51,28 @@ def update_release_version(cur, project, old_v):
     logged and swallowed: this runs from a timer, and an exception here would skip everything after
     it.
     """
+    headers = {"User-Agent": "bchat-file-server", "Accept": "application/vnd.github+json"}
+    if config.GITHUB_TOKEN:
+        headers["Authorization"] = "Bearer {}".format(config.GITHUB_TOKEN)
     try:
         r = requests.get(
             "https://api.github.com/repos/{}/releases/latest".format(project),
             timeout=5,
             allow_redirects=False,
-            headers={"User-Agent": "bchat-file-server"},
+            headers=headers,
         )
         r.raise_for_status()
         v = r.json()["tag_name"]
+        if not isinstance(v, str) or not 0 < len(v) <= MAX_VERSION_LENGTH:
+            raise ValueError("unusable version {!r}".format(v))
     except Exception as e:
         app.logger.warning("Failed to retrieve %s release version from Github: %s", project, e)
-        # Touch `updated` anyway so that a Github outage doesn't make us retry on every tick; the
-        # /bchat_version endpoint keeps serving the old value for up to 24 hours regardless.
-        cur.execute("UPDATE release_versions SET updated = NOW() WHERE project = %s", (project,))
+        # Leave `updated` alone: if Github stays unreachable for 24 hours, /bchat_version reports
+        # the version as stale (as it always has) instead of passing it off as current.
+        version_retry_after[project] = time.time() + VERSION_RETRY_BACKOFF
         return
 
-    if not isinstance(v, str) or not 0 < len(v) <= MAX_VERSION_LENGTH:
-        app.logger.warning("Ignoring unusable version %r for %s", v, project)
-        return
+    version_retry_after.pop(project, None)
 
     if v != old_v:
         app.logger.info("%s latest release version changed from %s to %s", project, old_v, v)
@@ -68,6 +80,25 @@ def update_release_version(cur, project, old_v):
         "UPDATE release_versions SET updated = NOW(), version = %s WHERE project = %s",
         (v, project),
     )
+
+
+def refresh_one_release_version(cur):
+    """
+    Refreshes at most one release version that is more than 30 minutes old, skipping projects whose
+    last lookup failed recently.  One per tick, because Github rate limits unauthenticated clients
+    to 60 requests an hour.
+    """
+    cur.execute(
+        """
+        SELECT project, version FROM release_versions
+        WHERE updated < NOW() + '30 minutes ago' ORDER BY updated
+        """
+    )
+    now = time.time()
+    for project, old_v in cur.fetchall():
+        if version_retry_after.get(project, 0) <= now:
+            update_release_version(cur, project, old_v)
+            return
 
 
 @timer(60, target="worker1")
@@ -78,19 +109,8 @@ def periodic(signum):
         if deleted:
             app.logger.info("Deleted %d expired files", deleted)
 
-        # NB: we do this infrequently (once every 30 minutes, per project) because Github rate
-        # limits if you make more than 60 requests in an hour.
-        # Limit to 1 because, if there are more than 1 outdated, it doesn't hurt anything to delay
-        # the next one (and avoids triggering github rate limiting).
-        cur.execute(
-            """
-            SELECT project, version FROM release_versions
-            WHERE updated < NOW() + '30 minutes ago' LIMIT 1
-            """
-        )
-        row = cur.fetchone()
-        if row:
-            update_release_version(cur, *row)
+        if config.RELEASE_VERSION_CHECK:
+            refresh_one_release_version(cur)
 
         now = datetime.now()
         global last_stats_printed

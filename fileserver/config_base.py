@@ -43,6 +43,18 @@ FILE_CACHE_SECONDS = 604_800
 FILE_EXPIRY = '3 weeks'
 
 
+# Whether to look up the latest BChat app release versions (served by /bchat_version) from the
+# Github API.  This is the only outbound connection the file server makes.  Set to False to make no
+# outbound calls; /bchat_version then serves whatever is in the release_versions table, which the
+# hoster updates by hand, e.g.:
+#   UPDATE release_versions SET version = '1.2.3', updated = NOW()
+#     WHERE project = 'Beldex-Coin/bchat-android';
+RELEASE_VERSION_CHECK = True
+
+# Optional Github API token for the release version lookups (raises Github's rate limit).
+GITHUB_TOKEN = None
+
+
 # postgresql connect options
 pgsql_connect_opts = {"dbname": "bchatfiles"}
 

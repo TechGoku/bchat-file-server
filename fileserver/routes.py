@@ -212,11 +212,15 @@ def get_bchat_version():
     project = "Beldex-Coin/bchat-" + platform
 
     with db.psql.cursor() as cur:
+        # When versions come from Github, refuse to serve one we haven't confirmed in 24 hours.  When
+        # the hoster maintains release_versions by hand (RELEASE_VERSION_CHECK = False), serve what is
+        # there.
         cur.execute(
             """
             SELECT version, updated FROM release_versions
-            WHERE project = %s AND updated >= NOW() + '24 hours ago'
-        """,
+            WHERE project = %s
+            """
+            + (" AND updated >= NOW() + '24 hours ago'" if config.RELEASE_VERSION_CHECK else ""),
             (project,),
         )
         row = cur.fetchone()
