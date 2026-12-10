@@ -1,5 +1,5 @@
 from fileserver.web import app
-from fileserver import crypto, db, utils
+from fileserver import config, crypto, db, utils
 from nacl.bindings import (
     crypto_scalarmult,
     crypto_aead_xchacha20poly1305_ietf_encrypt,
@@ -8,11 +8,13 @@ from nacl.bindings import (
 from Cryptodome.Cipher import AES
 import nacl.utils
 import nacl.hashlib
+import hmac
 import struct
 import json
 import time
 
 from nacl.public import PrivateKey
+import pytest
 
 # ephemeral X25519 keypair for use in tests
 a = PrivateKey(bytes.fromhex('ec32fb5766cf52b1b5d7b0bff08e29f5c0c58ca19beaf6a5c7d3dd8ac7ced963'))
@@ -28,8 +30,13 @@ shared_xchacha20_key = nacl.hashlib.blake2b(
     digest_size=32,
 ).digest()
 
-# AES-GCM onion requests were implemented using the somewhat weaker shared key of just aB:
-shared_aes_key = crypto_scalarmult(a.encode(), crypto.privkey.public_key.encode())
+# AES-GCM onion requests use HMAC-SHA256(key="BELDEX", msg=aB) as the symmetric key.  This is the
+# BChat wire format (libsession AESGCM.generateSymmetricKey on Android) and what the Beldex build of
+# pyonionreq implements; upstream Oxen uses "LOKI" here, so a stock Oxen pyonionreq rejects every
+# AES-GCM request from a BChat app.
+shared_aes_key = hmac.digest(
+    b"BELDEX", crypto_scalarmult(a.encode(), crypto.privkey.public_key.encode()), "sha256"
+)
 
 
 def build_payload(inner_json, inner_body=None, *, v, enc_type, outer_json_extra={}):
@@ -188,8 +195,11 @@ def test_v4(client):
 def v4_post_body():
     from flask import request, jsonify, Response
 
-    if request.json is not None:
-        return jsonify({"json": request.json})
+    # get_json(silent=True): since Flask 2.1 `request.json` raises 415 Unsupported Media Type for
+    # a non-json content type instead of returning None.
+    body = request.get_json(silent=True)
+    if body is not None:
+        return jsonify({"json": body})
     print(f"rd: {request.data}")
     return Response(
         f"not json ({request.content_type}): {request.data.decode()}".encode(),
@@ -239,3 +249,56 @@ def test_v4_post_body(client):
 
     assert info == {'code': 200, 'headers': {'content-type': 'text/plain; charset=utf-8'}}
     assert body == b'not json (x-omg/all-your-base): ' + content
+
+
+@pytest.mark.parametrize('enc_type', ['xchacha20', 'aes-gcm'])
+def test_v3_android_legacy_upload_download(client, enc_type):
+    """
+    The exact flow the Android app uses (FileServerAPIV2 + OnionRequestAPI.generatePayload): a v3
+    onion request to the legacy "files" endpoint (no leading slash) with the JSON body passed as a
+    string, an integer id in the reply, then a GET with the literal "null" body Android sends.
+    Done at the maximum file size, which also checks that a max-size upload fits MAX_REQUEST_SIZE.
+    """
+    import secrets as _secrets
+
+    content = _secrets.token_bytes(config.MAX_FILE_SIZE)
+    req = {
+        'method': 'POST',
+        'endpoint': 'files',
+        'body': json.dumps({'file': utils.encode_base64(content)}),
+        'headers': {'Content-Type': 'application/json'},
+    }
+    data = build_payload(req, v=3, enc_type=enc_type)
+    assert len(data) < config.MAX_REQUEST_SIZE
+
+    r = client.post("/beldex/v3/lsrpc", data=data)
+    assert r.status_code == 200
+    reply = decrypt_reply(r.data, v=3, enc_type=enc_type)[0]
+    assert reply['status_code'] == 200
+    file_id = reply['result']
+    assert isinstance(file_id, int) and 0 <= file_id < 2**53
+
+    req = {'method': 'GET', 'endpoint': 'files/{}'.format(file_id), 'body': 'null', 'headers': {}}
+    r = client.post("/beldex/v3/lsrpc", data=build_payload(req, v=3, enc_type=enc_type))
+    assert r.status_code == 200
+    reply = decrypt_reply(r.data, v=3, enc_type=enc_type)[0]
+    assert reply['status_code'] == 200
+    assert utils.decode_base64(reply['result']) == content
+
+    # Missing files come back as the bare v3 status object:
+    req = {'method': 'GET', 'endpoint': 'files/1', 'body': 'null', 'headers': {}}
+    r = client.post("/beldex/v3/lsrpc", data=build_payload(req, v=3, enc_type=enc_type))
+    assert decrypt_reply(r.data, v=3, enc_type=enc_type)[0] == {'status_code': 404}
+
+
+def test_aes_gcm_uses_bchat_key_derivation(client):
+    """
+    BChat apps encrypt onion requests to this server with AES-GCM keyed by
+    HMAC-SHA256("BELDEX", aB).  If this fails, the installed onion-request backend implements a
+    different derivation (e.g. stock Oxen pyonionreq, which uses "LOKI") and the server cannot read
+    requests from BChat apps.
+    """
+    req = {'method': 'GET', 'endpoint': 'bchat_version?platform=nope'}
+    r = client.post("/beldex/v3/lsrpc", data=build_payload(req, v=3, enc_type="aes-gcm"))
+    assert r.status_code == 200, "onion backend rejected a BChat (HMAC 'BELDEX') AES-GCM request"
+    assert decrypt_reply(r.data, v=3, enc_type="aes-gcm")[0] == {'status_code': 404}

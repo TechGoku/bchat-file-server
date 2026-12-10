@@ -6,6 +6,9 @@ from io import BytesIO
 import traceback
 from typing import Optional, Union
 
+# Set in the environ of every subrequest, so that code can tell an onion-wrapped request apart from a
+# top-level HTTP request.
+SUBREQUEST_ENVIRON_KEY = 'fileserver.subrequest'
 # WSGI environ keys carried over from the outer request into a subrequest; everything else (in
 # particular the outer request's HTTP_* headers) is dropped.
 INHERITED_ENVIRON = frozenset(
@@ -95,6 +98,7 @@ def make_subrequest(
         **http_headers,
         'wsgi.input': body_input,
         'flask._preserve_context': False,
+        SUBREQUEST_ENVIRON_KEY: True,
     }
 
     try:

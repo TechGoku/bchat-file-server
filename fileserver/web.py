@@ -53,7 +53,13 @@ def security_headers(response):
     """
     File bodies are opaque bytes supplied by clients and are served from this server's origin, so
     make sure nothing tries to interpret them as markup.
+
+    Not applied to onion subrequests: v4 onion replies serialize the subrequest's headers into the
+    reply metadata, so adding these there would change what v4 clients receive (and add bytes to
+    every reply) without protecting anything -- the outer HTTP response still gets them.
     """
+    if flask.request.environ.get('fileserver.subrequest'):
+        return response
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
     response.headers.setdefault("Content-Security-Policy", "default-src 'none'; sandbox")
     return response
