@@ -1,7 +1,10 @@
-# Runtime dependencies.  pyonionreq and liboxenmq are not on PyPI; install them from deb.oxen.io
-# (see packages.sh).
-flask>=2.2,<4
-psycopg[binary,pool]~=3.1
-pynacl~=1.5
-requests~=2.31
-coloredlogs~=15.0
+# Runtime dependencies, for Python 3.12 or newer.  Install with ./install.sh (which also adds uwsgi,
+# see requirements-prod.txt) or `pip install -r requirements.txt`.
+flask>=3.0,<4
+psycopg[binary,pool]>=3.2.3,<4
+# `[pool]` above already pulls this in; the lower bound is spelled out because db.py uses the
+# connection `check` hook added in 3.2.
+psycopg-pool>=3.2,<4
+pynacl>=1.5,<2
+requests>=2.31,<3
+coloredlogs>=15,<16

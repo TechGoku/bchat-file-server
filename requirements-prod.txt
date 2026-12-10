@@ -1,0 +1,9 @@
+# What a deployment installs: the runtime dependencies plus uwsgi, which runs the app.  uwsgi is
+# kept out of requirements.txt because it is compiled on install (it needs gcc and the Python
+# headers: `apt install build-essential python3-dev`), which the tests and development do not need.
+#
+# uwsgi, rather than gunicorn or similar, because the periodic expiry/cleanup job and the
+# per-worker database pool are built on uwsgi's own timer and postfork hooks (fileserver/timer.py
+# and fileserver/postfork.py).
+-r requirements.txt
+uwsgi>=2.0.30,<3

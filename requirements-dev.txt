@@ -1,7 +1,8 @@
 -r requirements.txt
 
-pytest~=8.0
-black~=24.0
-flake8~=7.0
+pytest>=8,<10
 # Used by the onion request tests for AES-GCM:
-pycryptodomex~=3.20
+pycryptodomex>=3.20,<4
+# Pinned to the series the code is formatted with: black's stable style changes every January.
+black~=24.10
+flake8>=7,<8
