@@ -2,7 +2,7 @@ import nacl.encoding
 import nacl.public
 import os
 import stat
-import pyonionreq.junk
+from . import onionreq
 
 from .web import app
 
@@ -58,7 +58,7 @@ def load_or_create_privkey(path):
 
 privkey = load_or_create_privkey(KEY_FILE)
 
-_junk_parser = pyonionreq.junk.Parser(privkey=privkey.encode(), pubkey=privkey.public_key.encode())
+_junk_parser = onionreq.Parser(privkey=privkey.encode(), pubkey=privkey.public_key.encode())
 parse_junk = _junk_parser.parse_junk
 
 app.logger.info(
