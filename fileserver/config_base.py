@@ -32,6 +32,22 @@ MAX_FILE_SIZE_B64 = 8_000_000
 # inside an encrypted envelope.  Keep nginx's `client_max_body_size` in sync with this value.
 MAX_REQUEST_SIZE = 12_000_000
 
+# Optional cap on the total size of stored files, in bytes; 0 (the default) means unlimited.  An
+# upload that would take the total over the cap is refused with 507 Insufficient Storage until
+# expiry frees space.  Uploads are anonymous, so without a cap anyone can fill the disk.  The total
+# is kept in the storage_usage table, which databases created from the current schema.pgsql have;
+# add it to an older one with upgrades/001-storage-usage.pgsql.  The check is not atomic with the
+# insert, so concurrent uploads can overshoot the cap by a few files.
+MAX_TOTAL_STORAGE = 0
+
+# Optional limits on the upload rate of the whole server, per minute; 0 (the default) means no
+# limit.  Over-limit uploads get 429 Too Many Requests.  The limit is split evenly between the uwsgi
+# worker processes, each of which enforces its own share, so it is approximate.  Bursts of up to a
+# minute's worth are allowed, and a maximum-size file is always admitted when the bucket is full,
+# even if UPLOAD_BYTES_PER_MINUTE is smaller than that.
+UPLOADS_PER_MINUTE = 0
+UPLOAD_BYTES_PER_MINUTE = 0
+
 # How long file bodies may be cached by clients and intermediate caches, in seconds.  File bodies
 # are immutable (the id addresses the content), so this can safely be long.
 FILE_CACHE_SECONDS = 604_800

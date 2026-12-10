@@ -302,3 +302,22 @@ def test_aes_gcm_uses_bchat_key_derivation(client):
     r = client.post("/beldex/v3/lsrpc", data=build_payload(req, v=3, enc_type="aes-gcm"))
     assert r.status_code == 200, "onion backend rejected a BChat (HMAC 'BELDEX') AES-GCM request"
     assert decrypt_reply(r.data, v=3, enc_type="aes-gcm")[0] == {'status_code': 404}
+
+
+def test_v3_upload_refused_at_storage_cap(client, monkeypatch):
+    """With MAX_TOTAL_STORAGE reached the apps see {"status_code": 507} in the onion reply."""
+    monkeypatch.setattr(config, "MAX_TOTAL_STORAGE", 500)
+
+    def upload(size):
+        req = {
+            'method': 'POST',
+            'endpoint': 'files',
+            'body': json.dumps({'file': utils.encode_base64(bytes(size))}),
+        }
+        r = client.post("/beldex/v3/lsrpc", data=build_payload(req, v=3, enc_type="xchacha20"))
+        assert r.status_code == 200
+        return decrypt_reply(r.data, v=3, enc_type="xchacha20")[0]
+
+    assert upload(400)['status_code'] == 200
+    assert upload(101) == {'status_code': 507}
+    assert upload(100)['status_code'] == 200

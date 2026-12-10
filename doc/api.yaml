@@ -58,6 +58,16 @@ paths:
             Invalid upload size.  Returns for an invalid size (i.e. greater than the current limit
             of 6MB; *note: 6MB != 6MiB*).
           content: {}
+        429:
+          description: >
+            Too many requests.  Returned when the server's optional upload rate limit
+            (`UPLOADS_PER_MINUTE`, `UPLOAD_BYTES_PER_MINUTE`) is exceeded; retry later.
+          content: {}
+        507:
+          description: >
+            Insufficient storage.  Returned when the server's optional total storage cap
+            (`MAX_TOTAL_STORAGE`) is reached, until expiry frees space.
+          content: {}
 
 
   /file/{fileId}:
@@ -226,7 +236,14 @@ paths:
         507:
           description: >
             Insufficient storage.  This is returned if the file server is unable to find a suitable
-            random id for the upload.
+            random id for the upload, or when the server's optional total storage cap
+            (`MAX_TOTAL_STORAGE`) is reached.
+          content: {}
+
+        429:
+          description: >
+            Too many requests.  Returned when the server's optional upload rate limit
+            (`UPLOADS_PER_MINUTE`, `UPLOAD_BYTES_PER_MINUTE`) is exceeded; retry later.
           content: {}
 
 

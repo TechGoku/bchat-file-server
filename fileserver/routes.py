@@ -1,7 +1,7 @@
 from . import config
 from .web import app
 from . import db
-from . import http, utils
+from . import http, ratelimit, utils
 
 import flask
 from flask import request
@@ -40,6 +40,17 @@ def loggable_id(id):
     return str(id)[:64].replace('\n', '').replace('\r', '')
 
 
+def over_storage_cap(size):
+    """
+    Returns True if storing `size` more bytes would take the total stored over MAX_TOTAL_STORAGE.
+    This reads the running total kept by triggers in storage_usage: a single-row lookup, not a
+    SUM() over the files table.
+    """
+    with db.psql.cursor() as cur:
+        cur.execute("SELECT bytes FROM storage_usage")
+        return cur.fetchone()[0] + size > config.MAX_TOTAL_STORAGE
+
+
 def generate_file_id(data):
     """
     Generate a file ID by blake2b hashing the file body, then using a 33-byte digest encoded into 44
@@ -62,8 +73,16 @@ def submit_file(*, body=None, deprecated=False):
         )
         return error_resp(http.PAYLOAD_TOO_LARGE)
 
+    if not ratelimit.allow_upload(len(body)):
+        app.logger.warning("Rejecting upload of size %d: upload rate limit exceeded", len(body))
+        return error_resp(http.TOO_MANY_REQUESTS)
+
     id = None
     try:
+        if config.MAX_TOTAL_STORAGE and over_storage_cap(len(body)):
+            app.logger.warning("Rejecting upload of size %d: storage cap reached", len(body))
+            return error_resp(http.INSUFFICIENT_STORAGE)
+
         if config.BACKWARDS_COMPAT_IDS:
             done = False
             for attempt in range(25):
