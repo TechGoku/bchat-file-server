@@ -1,13 +1,13 @@
 ; uwsgi configuration for the Bchat file server, run directly from systemd.
 ;
-; Install as /opt/bchat-fileserver/sfs.ini and start it with contrib/bchat-fileserver.service.
-; This does not need uwsgi-emperor: the run-as user comes from the systemd unit rather than from
-; the ownership of this file (which is what `emperor-tyrant = true` infers it from).
+; Install as /opt/bchat-fileserver/sfs.ini and start it with contrib/bchat-fileserver.service: the
+; run-as user comes from the systemd unit.  uwsgi is the one installed into the virtualenv by
+; ./install.sh, which has Python built in, so no `plugin = ...` line is needed.
 
 [uwsgi]
-plugin = python3
 module = fileserver.web:app
 chdir = /opt/bchat-fileserver
+virtualenv = /opt/bchat-fileserver/venv
 
 ; The master process supervises the workers.  harakiri, max-requests and graceful reloads all
 ; depend on it, so it must be enabled.
@@ -20,7 +20,10 @@ need-app = true
 processes = 4
 threads = 2
 enable-threads = true
-thunder-lock = true
+; NB: do not enable `thunder-lock`.  Workers idling on its lock cannot receive uwsgi signals, so the
+; timers that run the periodic expiry cleanup and the version refresh (fileserver/cleanup.py) would
+; (almost) never fire and expired files would pile up.  With a handful of processes the thundering
+; herd it prevents is irrelevant anyway.
 
 ; Without harakiri a single stuck request pins a worker forever.
 harakiri = 60

@@ -1,13 +1,12 @@
-# systemd unit for the Bchat file server, replacing uwsgi-emperor.
+# systemd unit for the Bchat file server.  See the README for the full setup; in short:
 #
-# Install:
 #   sudo cp contrib/bchat-fileserver.service /etc/systemd/system/
 #   sudo systemctl daemon-reload
 #   sudo systemctl enable --now bchat-fileserver
 #
-# Emperor infers the run-as user from the ownership of the vassal ini file (`emperor-tyrant`), which
-# is why the old setup needed `cap = setgid,setuid` and a chown'd source tree.  Here the user is
-# stated explicitly below and the source tree can stay root-owned and read-only.
+# The service runs as its own unprivileged user (a system user, `bchat-fileserver`, that owns
+# nothing but its state directory) from a root-owned, read-only source tree in /opt/bchat-fileserver
+# whose virtualenv (./install.sh) provides uwsgi.
 
 [Unit]
 Description=Bchat file server
@@ -17,10 +16,10 @@ Wants=network-online.target
 
 [Service]
 Type=simple
-User=www-data
-Group=www-data
+User=bchat-fileserver
+Group=bchat-fileserver
 WorkingDirectory=/opt/bchat-fileserver
-ExecStart=/usr/bin/uwsgi --ini /opt/bchat-fileserver/sfs.ini
+ExecStart=/opt/bchat-fileserver/venv/bin/uwsgi --ini /opt/bchat-fileserver/sfs.ini
 
 # Creates /run/bchat-fileserver (0750, owned by User:Group) for the uwsgi socket and removes it on
 # stop.  nginx reaches the socket by being in the same group.
