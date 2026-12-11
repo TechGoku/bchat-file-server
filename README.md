@@ -324,6 +324,93 @@ In addition:
   after changing the unit), and likewise `contrib/nginx.conf.example` in Step 6.
 * Never touch `/var/lib/bchat-fileserver/key_x25519` when upgrading.
 
+## Docker
+
+As an alternative to Steps 1 to 6 the file server and its PostgreSQL database can run as containers,
+with the [Dockerfile](Dockerfile) and [docker-compose.yml](docker-compose.yml) in this directory.  You need
+Docker Engine with the Compose plugin (`docker compose`).
+
+The setup is the same as above, in containers: the `db` service runs `postgres:16` with its data on
+a named volume, and loads `schema.pgsql` the first time it starts, creating the same two roles (the
+login-less `bchat_owner` that owns the tables, and `bchat_fileserver`, which has only the grants
+listed in Step 2 and a password).  The `app` service runs the file server under uwsgi as an
+unprivileged user, with a read-only root filesystem, no capabilities and no published port other than
+`127.0.0.1:8080`, plain HTTP, for a reverse proxy.  The server key and `config.py` live on a second
+named volume, `fileserver-data`, mounted at `/data`.  Both services restart automatically.
+
+```bash
+cp .env.example .env
+```
+
+Set `POSTGRES_PASSWORD` (the PostgreSQL superuser, used only for administration) and
+`BCHAT_DB_PASSWORD` (what the file server connects with) in `.env`, for example to the output of
+`openssl rand -hex 24`.  The passwords are used when the database is first created; compose refuses to
+start while either is empty.
+
+**If this replaces an existing server**, put its `key_x25519` on the volume *before* the first start
+(see [Step 4](#step-4-the-server-key): the same warnings apply).  This creates the volume, then
+writes the key into it with the right owner and permissions:
+
+```bash
+docker compose run --rm --no-deps -T --entrypoint sh app -c 'umask 077 && cat > /data/key_x25519' < /path/to/old/key_x25519
+```
+
+Then build and start everything:
+
+```bash
+docker compose up -d --build
+docker compose ps                     # both services should become "healthy"
+curl -s http://127.0.0.1:8080/file/does-not-exist/info      # {"status_code": 404}
+docker compose logs app               # includes "File server pubkey: ..."
+```
+
+With no key on the volume, the server generates one at its first start.  **Back it up** (the same
+warning as in Step 4), for example with:
+
+```bash
+(umask 077; docker compose run --rm --no-deps -T --entrypoint cat app /data/key_x25519 > key_x25519.backup)
+```
+
+Keep that copy off this machine.  The database is the volume `pgdata`; `docker compose exec -T db
+pg_dump -U postgres -Fc bchatfiles > bchatfiles.dump` makes a backup of it.
+
+**Configuration** is `/data/config.py`, which the first start creates from the sample (see
+[Step 3](#step-3-configuration) for the settings).  Leave `pgsql_connect_opts` as it is: the
+database host, user and password reach the server through the compose file.  To change a setting,
+copy the file out, edit it, put it back and restart:
+
+```bash
+docker compose run --rm --no-deps -T --entrypoint cat app /data/config.py > config.py
+$EDITOR config.py
+docker compose run --rm --no-deps -T --entrypoint sh app -c 'cat > /data/config.py' < config.py
+docker compose restart app
+```
+
+**A reverse proxy** goes in front of port 8080, as in Step 6 (nginx on the host, say), but with
+`proxy_pass` in place of `uwsgi_pass`:
+
+```nginx
+location / {
+    proxy_pass http://127.0.0.1:8080;
+    client_max_body_size 12m;       # keep in sync with MAX_REQUEST_SIZE
+    proxy_buffering off;            # stream file downloads instead of spooling them to disk
+}
+```
+
+**Upgrading:** `git pull --ff-only && docker compose up -d --build`.  The schema is only loaded when
+the database is created, so apply the files in `upgrades/` (see
+[Database upgrades](#database-upgrades)) yourself, for example:
+
+```bash
+{ echo 'SET ROLE bchat_owner;'; cat upgrades/001-storage-usage.pgsql; echo 'RESET ROLE;'
+  echo 'GRANT SELECT ON storage_usage TO bchat_fileserver;'; } \
+    | docker compose exec -T db psql -v ON_ERROR_STOP=1 -U postgres -d bchatfiles
+```
+
+To change the file server's database password after the fact, change it in the database
+(`ALTER ROLE bchat_fileserver PASSWORD '...'`, with `docker compose exec db psql -U postgres bchatfiles`)
+and in `.env`, then `docker compose up -d`.
+
 ## Development
 
 Install the test tools into a virtualenv, and run the tests against a PostgreSQL database that you

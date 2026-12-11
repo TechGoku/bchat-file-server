@@ -1,0 +1,24 @@
+# Keep the build context to what the Dockerfile copies, and keep secrets out of it.
+.git
+.github
+.gitignore
+.dockerignore
+.env
+.env.*
+Dockerfile
+docker-compose.yml
+
+# Local state and secrets
+key_x25519
+fileserver/config.py
+**/*.log
+**/*.sock
+**/*.wsgi
+
+# Development leftovers
+venv/
+.venv/
+**/__pycache__
+**/*.py[cod]
+.pytest_cache/
+tests/

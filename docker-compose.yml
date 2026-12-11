@@ -1,0 +1,68 @@
+# The file server and its PostgreSQL database.  See the README ("Docker") for how to use it:
+#
+#   cp .env.example .env     # and set the two passwords in it
+#   docker compose up -d --build
+#
+# Named volumes hold all state: `pgdata` (the database, i.e. every stored file) and
+# `fileserver-data` (the server private key, key_x25519, and the configuration, config.py).
+
+name: bchat-fileserver
+
+services:
+  db:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: bchatfiles
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      # Only used by the initdb script, to set the password of the file server's role:
+      BCHAT_DB_PASSWORD: ${BCHAT_DB_PASSWORD:?set BCHAT_DB_PASSWORD in .env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      # Run once, when the database is first created, in this order: create the roles and load the
+      # schema.
+      - ./contrib/docker/initdb/10-fileserver.sh:/docker-entrypoint-initdb.d/10-fileserver.sh:ro
+      - ./schema.pgsql:/schema.pgsql:ro
+    healthcheck:
+      # Over TCP (-h) on purpose: while the initdb scripts run, the temporary server only listens
+      # on its unix socket, so this does not report healthy until the scripts have finished.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d bchatfiles"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    # Not published: only the file server reaches it, over the compose network.
+
+  app:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      # libpq's own variables; the sample configuration only names the database (`bchatfiles`).
+      PGHOST: db
+      PGUSER: bchat_fileserver
+      PGPASSWORD: ${BCHAT_DB_PASSWORD:?set BCHAT_DB_PASSWORD in .env}
+    ports:
+      # Plain HTTP, on localhost only: put nginx (or another reverse proxy) in front of it.
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - fileserver-data:/data
+      # uwsgi buffers request bodies over 64 kB in a temporary file in /tmp, which has to be a
+      # tmpfs as the root filesystem is read-only: room for several concurrent uploads.
+      - type: tmpfs
+        target: /tmp
+        tmpfs:
+          size: 134217728
+    # The health check is the Dockerfile's.
+    stop_grace_period: 30s
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  pgdata:
+  fileserver-data:

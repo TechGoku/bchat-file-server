@@ -4,6 +4,12 @@ fileserver/config.py
 # Server identity key -- must never be committed
 key_x25519
 
+# docker compose passwords
+.env
+
+# The installed copy of contrib/sfs.ini.example (see the README)
+/sfs.ini
+
 # uwsgi socket / logs
 *.wsgi
 *.sock
