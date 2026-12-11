@@ -1,0 +1,96 @@
+name: Tests
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.12", "3.13", "3.14"]
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+          cache-dependency-path: requirements*.txt
+
+      - name: Install dependencies
+        run: pip install -r requirements-dev.txt
+
+      # The tests import fileserver.config, which is local and untracked; the sample is all they need.
+      - name: Create the configuration
+        run: cp fileserver/config.py.sample fileserver/config.py
+
+      # The tests create and drop a schema called sfs_tests in this database.
+      - name: Run the tests
+        run: python -m pytest -v --pgsql postgresql://postgres:postgres@localhost:5432/postgres
+
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements*.txt
+
+      # requirements-dev.txt pins black to the series the code is formatted with.
+      - name: Install dependencies
+        run: pip install -r requirements-dev.txt
+
+      - name: black
+        run: black --check --diff .
+
+      - name: flake8
+        run: flake8
+
+  # The Docker setup (Dockerfile, docker-compose.yml): build it and check that it serves requests,
+  # using the real database with the roles and grants that contrib/docker/initdb sets up.
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Build and start the stack
+        run: |
+          printf 'POSTGRES_PASSWORD=ci-admin-password\nBCHAT_DB_PASSWORD=ci-app-password\n' > .env
+          docker compose up -d --build --wait --wait-timeout 180
+
+      - name: Smoke test
+        run: |
+          base=http://127.0.0.1:8080
+          # A file that does not exist: 404, which needs the app and the database to be working.
+          test "$(curl -s -o /dev/null -w '%{http_code}' $base/file/does-not-exist/info)" = 404
+          # Upload and download one (the format BChat apps use).
+          id=$(curl -fsS -X POST -H 'Content-Type: application/json' -d '{"file":"aGVsbG8="}' $base/files | jq -r .result)
+          curl -fsS "$base/files/$id" | jq -e '.result == "aGVsbG8="'
+
+      - name: Logs
+        if: failure()
+        run: docker compose logs --no-color
+
+      - name: Stop
+        if: always()
+        run: docker compose down -v

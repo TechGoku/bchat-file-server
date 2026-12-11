@@ -15,7 +15,6 @@ import pytest
 import time
 
 from nacl.public import PrivateKey
-import pytest
 
 # ephemeral X25519 keypair for use in tests
 a = PrivateKey(bytes.fromhex('ec32fb5766cf52b1b5d7b0bff08e29f5c0c58ca19beaf6a5c7d3dd8ac7ced963'))

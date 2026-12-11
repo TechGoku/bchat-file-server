@@ -1,0 +1,6 @@
+[flake8]
+# Line length is black's job (see pyproject.toml): it does not wrap long strings and comments, which
+# is all that is left over.  E203 and W503 contradict black's formatting.
+extend-ignore = E203, E501, W503
+# fileserver/config.py is the local, untracked configuration (see config.py.sample).
+exclude = .git, __pycache__, venv, .venv, fileserver/config.py
