@@ -68,9 +68,7 @@ def submit_file(*, body=None, deprecated=False):
         body = request.data
 
     if not 0 < len(body) <= config.MAX_FILE_SIZE:
-        app.logger.warning(
-            "Rejecting upload of size %d ∉ (0, %d]", len(body), config.MAX_FILE_SIZE
-        )
+        app.logger.warning("Rejecting upload of size %d ∉ (0, %d]", len(body), config.MAX_FILE_SIZE)
         return error_resp(http.PAYLOAD_TOO_LARGE)
 
     if not ratelimit.allow_upload(len(body)):

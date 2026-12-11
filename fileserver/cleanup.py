@@ -77,8 +77,7 @@ def update_release_version(cur, project, old_v):
     if v != old_v:
         app.logger.info("%s latest release version changed from %s to %s", project, old_v, v)
     cur.execute(
-        "UPDATE release_versions SET updated = NOW(), version = %s WHERE project = %s",
-        (v, project),
+        "UPDATE release_versions SET updated = NOW(), version = %s WHERE project = %s", (v, project)
     )
 
 

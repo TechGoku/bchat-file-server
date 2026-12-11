@@ -24,7 +24,6 @@ File cleanup and bchat version updating will not be enabled!
             # (which matters for testing and for anything that calls it directly).
             return f
 
-
 else:
     import uwsgidecorators
 

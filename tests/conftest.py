@@ -52,9 +52,11 @@ def db(request, db_conn):
     through this fixture, which also creates an empty db for you).
     """
 
-    with db_conn.transaction(), db_conn.cursor() as cur, open(
-        os.path.dirname(__file__) + "/../schema.pgsql", "r"
-    ) as schema:
+    with (
+        db_conn.transaction(),
+        db_conn.cursor() as cur,
+        open(os.path.dirname(__file__) + "/../schema.pgsql", "r") as schema,
+    ):
         cur.execute("DROP SCHEMA IF EXISTS sfs_tests CASCADE")
         cur.execute("CREATE SCHEMA IF NOT EXISTS sfs_tests")
         cur.execute("SET search_path TO sfs_tests")

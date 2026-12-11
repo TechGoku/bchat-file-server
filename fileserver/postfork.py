@@ -12,7 +12,6 @@ except ModuleNotFoundError:
         def __call__(self):
             self.f()
 
-
 else:
     import uwsgidecorators
 
