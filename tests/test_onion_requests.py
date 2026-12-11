@@ -11,6 +11,7 @@ import nacl.hashlib
 import hmac
 import struct
 import json
+import pytest
 import time
 
 from nacl.public import PrivateKey
@@ -321,3 +322,24 @@ def test_v3_upload_refused_at_storage_cap(client, monkeypatch):
     assert upload(400)['status_code'] == 200
     assert upload(101) == {'status_code': 507}
     assert upload(100)['status_code'] == 200
+
+
+@pytest.mark.parametrize("enc_type", ["aes-gcm", "gcm"])
+def test_v4_post_body_aes_gcm(client, enc_type):
+    # AES-GCM is what the mobile apps use
+    req = {'method': 'POST', 'endpoint': '/test_v4_post_body'}
+    test_json = {"test": ["json", None], "1": 23}
+    content = json.dumps(test_json).encode()
+    req['headers'] = {'content-type': 'application/json'}
+
+    data = build_payload(req, content, v=4, enc_type=enc_type)
+
+    r = client.post("/beldex/v4/lsrpc", data=data)
+
+    assert r.status_code == 200
+
+    info, body = decrypt_reply(r.data, v=4, enc_type=enc_type)
+
+    assert info['code'] == 200
+    assert info['headers']['content-type'] == 'application/json'
+    assert json.loads(body) == {"json": test_json}
