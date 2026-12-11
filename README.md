@@ -27,14 +27,14 @@ This README sets up a production server with systemd.  To run it in containers i
 
 The service runs as its own system user, `bchat-fileserver`, which owns nothing except
 `/var/lib/bchat-fileserver`.  It cannot modify its own code, and the database role it uses cannot
-change the database structure.
+alter or drop the tables.
 
 Commands below that start with `sudo` are run as an administrator.
 
 ## Step 1: Install the code
 
-You need a server with Python 3.12 or newer (Ubuntu 24.04 and Debian 13 both qualify), PostgreSQL,
-nginx, and the tools to build uwsgi:
+You need a server with Python 3.12 or newer (Ubuntu 24.04 and Debian 13 both qualify), PostgreSQL
+(the tests run against 16), nginx, and the tools to build uwsgi:
 
 ```bash
 sudo apt install git build-essential python3-dev python3-venv postgresql nginx
@@ -147,9 +147,10 @@ The two rate limits are shared out evenly between the uwsgi workers, each of whi
 share, so they are approximate; bursts of up to a minute's worth are allowed.  They count uploads
 only, never downloads.
 
-Settings that existing BChat apps depend on, and that you should leave alone: `BACKWARDS_COMPAT_IDS`
-(file ids that are integers, as the apps require), `MAX_FILE_SIZE_B64` and `MAX_REQUEST_SIZE`
-(`MAX_REQUEST_SIZE` has to stay in step with `client_max_body_size` in nginx, see Step 6).
+Leave `BACKWARDS_COMPAT_IDS` alone: BChat apps require file ids that are integers.  The size limits
+go together: `MAX_FILE_SIZE_B64` (a file as base64, so a third larger) and `MAX_REQUEST_SIZE` (the
+largest request body, onion envelope included) have to stay comfortably above `MAX_FILE_SIZE`, and
+nginx's `client_max_body_size` (Step 6) above `MAX_REQUEST_SIZE`; the defaults are consistent.
 
 For example, to cap the storage at 500 GB and to allow at most 600 uploads a minute, add to
 `/opt/bchat-fileserver/fileserver/config.py`:
