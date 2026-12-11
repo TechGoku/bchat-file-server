@@ -3,8 +3,9 @@ from .config_base import *
 # Configuration options
 #
 # This file overrides things set in config_base.py; put local modifications here so that on upgrades
-# you don't have to merge new changes added to the base config.  This file (when copied to
-# local_config.py) is ignored by git.
+# you don't have to merge new changes added to the base config.  Copy it to config.py (install.sh
+# does that): config.py is ignored by git.  See config_base.py for every setting and its default;
+# restart the server after changing this file.
 
 # Example config override:
 #BACKWARDS_COMPAT_IDS = False
@@ -19,4 +20,10 @@ pgsql_connect_opts = {
 #
 #import logging
 #log_level = logging.INFO
+
+# Optional limits (all off by default; see config_base.py for what they do):
+#MAX_TOTAL_STORAGE = 500_000_000_000   # bytes of stored files; uploads over it get a 507
+#UPLOADS_PER_MINUTE = 600              # whole server; over-limit uploads get a 429
+#UPLOAD_BYTES_PER_MINUTE = 600_000_000
+#RELEASE_VERSION_CHECK = False         # make no outbound requests (to Github) at all
 
