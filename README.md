@@ -54,6 +54,12 @@ runtime dependencies plus uwsgi), and creates `fileserver/config.py` from the sa
 none.  Do all of this as root, so that the code and the virtualenv stay root-owned and the service
 cannot rewrite them.
 
+The onion request decryption lives in the separate
+[bchat-onionreq](https://github.com/TechGoku/bchat-onionreq) package (pure Python, shared with the
+social group server).  `requirements.txt` pins it to the commit of a release and fetches it as an
+archive from `github.com`, so installing needs outbound HTTPS access to GitHub as well as to PyPI;
+the protocol it implements is specified in its `docs/PROTOCOL.md`.
+
 If your default `python3` is older than 3.12, name another interpreter:
 `sudo PYTHON=python3.13 ./install.sh`.
 
