@@ -1,8 +1,8 @@
+import bchat_onionreq as onionreq
 import nacl.encoding
 import nacl.public
 import os
 import stat
-from . import onionreq
 
 from .web import app
 

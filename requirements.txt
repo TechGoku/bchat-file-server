@@ -8,5 +8,7 @@ psycopg-pool>=3.2,<4
 pynacl>=1.5,<2
 requests>=2.31,<3
 coloredlogs>=15,<16
-# Pure-Python onion request crypto (fileserver/onionreq.py): AES-GCM.
-cryptography>=43,<53
+# Onion request decryption (AES-GCM and XChaCha20-Poly1305) and XEd25519, in pure Python; it also
+# brings in `cryptography`.  Pinned to the full commit of a release, which is immutable and needs
+# no git: to upgrade, replace the commit (`git rev-parse vX.Y.Z^{commit}` in the bchat-onionreq repo).
+bchat-onionreq @ https://github.com/TechGoku/bchat-onionreq/archive/2c07261aaaf5d3b44061f4c39e4f226fcf42bc49.tar.gz  # v1.0.0

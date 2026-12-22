@@ -342,3 +342,53 @@ def test_v4_post_body_aes_gcm(client, enc_type):
     assert info['code'] == 200
     assert info['headers']['content-type'] == 'application/json'
     assert json.loads(body) == {"json": test_json}
+
+
+def malformed_onion_bodies():
+    """
+    Requests that are broken in the onion layer itself (framing, metadata or encryption: not the
+    inner request, which is answered inside an encrypted reply).  The decryption itself is
+    bchat_onionreq's, whose own tests check every way of being malformed; here we check that the
+    HTTP handlers turn each of them into a 400 instead of a 500.
+    """
+    bodies = {"empty": b"", "too short for a length": b"abc", "garbage": b"\x01" * 100}
+    for enc_type, other_enc_type in (("aes-gcm", "xchacha20"), ("xchacha20", "aes-gcm")):
+        good = build_payload({'method': 'GET', 'endpoint': '/rooms'}, v=4, enc_type=enc_type)
+        (n,) = struct.unpack('<i', good[:4])
+        ciphertext, meta = good[4 : 4 + n], good[4 + n :]
+        fields = json.loads(meta)
+
+        def body(ciphertext=ciphertext, size=None, **changes):
+            new = {**fields, **changes}
+            new = {k: v for k, v in new.items() if v is not None}
+            size = len(ciphertext) if size is None else size
+            return struct.pack('<I', size) + ciphertext + json.dumps(new).encode()
+
+        def flipped(pos):
+            return ciphertext[:pos] + bytes((ciphertext[pos] ^ 1,)) + ciphertext[pos + 1 :]
+
+        for name, data in {
+            "length beyond the data": body(size=len(ciphertext) + 1),
+            "length 0xffffffff": body(size=0xFFFFFFFF),
+            "no json": good[: 4 + n],
+            "json garbage": good[: 4 + n] + b"notjson",
+            "json array": good[: 4 + n] + b"[]",
+            "ephemeral_key missing": body(ephemeral_key=None),
+            "ephemeral_key not hex": body(ephemeral_key="zz" * 32),
+            "ephemeral_key all zero": body(ephemeral_key="00" * 32),
+            "enc_type unknown": body(enc_type="foo"),
+            "enc_type of the other kind": body(enc_type=other_enc_type),
+            "ciphertext truncated": body(ciphertext=ciphertext[:-1]),
+            "ciphertext too short": body(ciphertext=ciphertext[:10]),
+            "first byte flipped": body(ciphertext=flipped(0)),
+            "last byte flipped": body(ciphertext=flipped(len(ciphertext) - 1)),
+        }.items():
+            bodies[f"{enc_type}: {name}"] = data
+    return bodies
+
+
+@pytest.mark.parametrize("route", ["/beldex/v3/lsrpc", "/beldex/v4/lsrpc"])
+def test_malformed_onion_requests_get_a_400(client, route):
+    for name, data in malformed_onion_bodies().items():
+        r = client.post(route, data=data)
+        assert r.status_code == 400, name
